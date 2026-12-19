@@ -420,7 +420,7 @@ async function main() {
             const tplPath = path.join(root, 'userscript', 'bridge.user.js');
             const token = readToken();
             let tpl = fs.readFileSync(tplPath, 'utf8');
-            tpl = tpl.replace("'__RELAY_TOKEN__'", "'" + token + "'").replace("'__VERSION__'", "'1.4.0'");
+            tpl = tpl.replace("'__RELAY_TOKEN__'", "'" + token + "'").replace("'__VERSION__'", "'1.4.1'");
             const outDir = path.join(root, '.runtime', 'userscript');
             fs.mkdirSync(outDir, { recursive: true });
             const outFile = path.join(outDir, 'bridge.user.js');

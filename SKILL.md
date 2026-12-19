@@ -1,8 +1,8 @@
 ---
 name: edge-control
-description: Chrome/Edge（Chromium 内核）浏览器通用的 Agent 操控插件：双通道——MV3 扩展常驻后台，或 Tampermonkey 油猴桥脚本（userscript/bridge.user.js，v1.4.0）——都连本机 relay，Agent 用命令行直接操作现有标签页（读文本/DOM、点击、填写、按键、执行 JS、导航、多标签、事件推送、多 Agent 租约与协作让行；扩展通道另有截图、跨域 iframe、原始 CDP）。当用户说「控制我的浏览器」「操控 Chrome/Edge」「打开网页/点一下/填表/截图/读取页面」时使用。
+description: Chrome/Edge（Chromium 内核）浏览器通用的 Agent 操控插件：双通道——MV3 扩展常驻后台，或 Tampermonkey 油猴桥脚本（userscript/bridge.user.js，v1.4.1）——都连本机 relay，Agent 用命令行直接操作现有标签页（读文本/DOM、点击、填写、按键、执行 JS、导航、多标签、事件推送、多 Agent 租约与协作让行；扩展通道另有截图、跨域 iframe、原始 CDP）。当用户说「控制我的浏览器」「操控 Chrome/Edge」「打开网页/点一下/填表/截图/读取页面」时使用。
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
   transport: "chrome-extension | tampermonkey-bridge <-> ws://127.0.0.1:9333 <-> CLI"
 ---
 
@@ -37,7 +37,7 @@ metadata:
 | 本机 relay | `scripts/relay.mjs` | 监听 `127.0.0.1:9333`，同时接受 `/ext`（扩展）、`/us`（油猴桥）、`/agent`（CLI）三种连接，按 id 转发命令与事件；WMI 独立进程常驻，并已注册 HKCU Run 登录自启 |
 | 控制 CLI | `scripts/edge.mjs` / `edge.cmd` | Agent 的唯一入口，零第三方依赖；`--channel auto\|ext\|us` 选通道 |
 | 浏览器侧 A：Edge 扩展（MV3） | `extension/` | 在用户日常 Edge 内常驻，执行标签页/页面/Debugger 指令（能力最全） |
-| 浏览器侧 B：油猴桥（Tampermonkey） | `userscript/bridge.user.js` → `.runtime/userscript/bridge.user.js` | 不加载扩展时由 Tampermonkey 运行，连回 `/us`，提供与扩展对齐的读写、导航、事件、租约、协作保护（v1.4.0） |
+| 浏览器侧 B：油猴桥（Tampermonkey） | `userscript/bridge.user.js` → `.runtime/userscript/bridge.user.js` | 不加载扩展时由 Tampermonkey 运行，连回 `/us`，提供与扩展对齐的读写、导航、事件、租约、协作保护（v1.4.1） |
 
 运行数据（token、截图、日志）在 `.runtime/`。relay 只监听回环地址，连接需 `.runtime/token` 中的随机令牌。
 
@@ -207,7 +207,7 @@ $edge = "<插件目录>\edge.cmd"
 - 限制：不支持 `GM_cookie`、`GM_download`、`GM_webRequest`、`GM_registerMenuCommand`、`@resource`、`@connect` 跨域特权；脚本在页面 MAIN world 运行，可读取页面数据。
 - 协作与安全：安装或启用脚本会改变用户浏览器行为；安装来源不明或用户未明确要求的脚本前，先说明用途并征得确认。不要在用户正在答题、支付或编辑重要内容的页面安装或注入脚本。示例：`tests/sample-userscript.user.js`（匹配 `http://127.0.0.1/*`，仅用于本地测试）。
 
-## 油猴桥（Tampermonkey 通道，v1.4.0）
+## 油猴桥（Tampermonkey 通道，v1.4.1）
 
 上一节是**扩展内置**的 Userscript 运行时（要扩展在线）；本节是**外部 Tampermonkey** 承载的桥接脚本，与扩展互不依赖。用户禁用了扩展、只留着 Tampermonkey 时走这条通道。
 
@@ -221,6 +221,7 @@ $edge = "<插件目录>\edge.cmd"
 - `edge status` 同时列出扩展与油猴桥（连接数、版本、当前通道）。油猴标签 id 形如 `us-86b6a857da8a`，是字符串，直接用于 `--tab`、`claim`、`release`、`watch --tab` 等位置。
 - `tabs` 只列出在线的油猴标签并带 `(油猴)` 标记；`windowId`/`index` 为占位 0，`active` 表示最近聚焦的油猴标签，`agentOpened`/`userBusy` 语义与扩展通道一致。
 - `.runtime/us-opened.json` 与 `.runtime/us-handles.json` 让 relay 重启后仍记得哪些标签是 Agent `open` 的（写权限自动恢复）、哪些标签有 `GM_openInTab` 句柄可被 `close`。
+- 1.4.1 起桥脚本 `@run-at document-start`：页面一开始解析就连 relay，依赖 DOM 的动作自动等 `DOMContentLoaded`。`open` 等待 30 秒，超时后标签仍会在 3 分钟内被自动认领为 Agent 工作标签——遇到 open 超时先 `edge tabs` 看它是否已上线，不要立刻重复打开。
 
 ### 与扩展通道的差异（Agent 必须知道）
 

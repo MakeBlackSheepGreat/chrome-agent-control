@@ -15,7 +15,7 @@ const TOKEN_FILE = path.join(RUNTIME, 'token');
 const LOG_FILE = path.join(RUNTIME, 'relay.log');
 const PORT = Number(process.env.EDGE_CONTROL_PORT || 9333);
 const STARTED = Date.now();
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 
 fs.mkdirSync(RUNTIME, { recursive: true });
 if (!fs.existsSync(TOKEN_FILE)) { console.error('缺少 .runtime/token，请先运行 install.ps1'); process.exit(1); }
@@ -124,7 +124,7 @@ const US_FORWARD_ACTIONS = new Set(['text', 'html', 'query', 'click', 'fill', 't
 const NAV_ACTIONS = new Set(['nav', 'reload', 'back', 'forward']);
 
 function isUserBusy(tabId) { const ts = usActivity.get(String(tabId)) || 0; return (Date.now() - ts) < USER_GRACE_MS; }
-function usVersion() { for (const c of usTabs.values()) { if (c.version) return c.version; } return VERSION; }
+function usVersion() { let best = null; for (const c of usTabs.values()) { if (c.version && (!best || c.version > best)) best = c.version; } return best || VERSION; }   // 取在线标签里最高的桥版本：便于判断新脚本是否已生效
 function usTabList() {
     const now = Date.now();
     const list = [];
@@ -191,16 +191,19 @@ async function usOpen(conn, msg) {
     const waiter = new Promise((resolve) => { resolveTab = resolve; });
     const pending = { url: String(p.url), agent: conn.agentId || 'default', createdAt: Date.now(), resolve: resolveTab, sourceKey: sourceKey };
     usOpenPending.push(pending);
-    const timer = setTimeout(() => { const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); resolveTab(null); }, 15000);
+    // 30 秒内没连入就结束本次 open 的等待；pending 再保留 3 分钟：大站点 / 后台标签加载慢时标签稍后连入，仍会被认领为 Agent 打开的工作标签
+    const timer = setTimeout(() => { resolveTab(null); }, 30000);
+    const expireTimer = setTimeout(() => { const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); }, 180000);
+    pending.expireTimer = expireTimer;
     let res;
     try { res = await usSend(usTabs.get(sourceKey), 'us_open', { url: p.url, active: p.active === true }, conn.agentId || 'default', 15000); }
-    catch (e) { clearTimeout(timer); const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); throw e; }
-    if (!res || !res.handleId) { clearTimeout(timer); const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); throw new Error('油猴打开标签失败'); }
+    catch (e) { clearTimeout(timer); clearTimeout(expireTimer); const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); throw e; }
+    if (!res || !res.handleId) { clearTimeout(timer); clearTimeout(expireTimer); const i = usOpenPending.indexOf(pending); if (i >= 0) usOpenPending.splice(i, 1); throw new Error('油猴打开标签失败'); }
     pending.handleId = res.handleId;
     if (pending.claimedTabId) { usHandles.set(pending.claimedTabId, { sourceKey: sourceKey, handleId: res.handleId }); saveUsHandles(); }
     const tab = await waiter;
     clearTimeout(timer);
-    if (!tab) throw new Error('已请求油猴打开标签，但 15 秒内新标签未连入 relay（确认目标站点可被 Tampermonkey 桥脚本匹配，且新标签没有在加载前被拦截）');
+    if (!tab) throw new Error('已请求油猴打开标签，但 30 秒内新标签还没连入 relay（大站点或后台标签加载慢时很常见）。标签本身已经打开：稍后用 edge tabs 查看，它连入后会自动记为 Agent 打开的工作标签（3 分钟内有效）；若始终不出现，检查 Tampermonkey 是否已更新到最新桥脚本、目标站点是否被浏览器拦截');
     return { tab: tabInfoUs(tab), foreground: p.active === true };
 }
 function usClaimPendingOpen(info) {
@@ -209,7 +212,7 @@ function usClaimPendingOpen(info) {
     const target = norm(info.url);
     for (let i = 0; i < usOpenPending.length; i++) {
         const o = usOpenPending[i];
-        if (norm(o.url) === target) { usOpenPending.splice(i, 1); usAgentOpened.add(info.tabId); saveUsOpened(); o.claimedTabId = info.tabId; if (o.handleId) { usHandles.set(info.tabId, { sourceKey: o.sourceKey, handleId: o.handleId }); saveUsHandles(); } o.resolve(info); return true; }
+        if (norm(o.url) === target) { usOpenPending.splice(i, 1); clearTimeout(o.expireTimer); usAgentOpened.add(info.tabId); saveUsOpened(); o.claimedTabId = info.tabId; if (o.handleId) { usHandles.set(info.tabId, { sourceKey: o.sourceKey, handleId: o.handleId }); saveUsHandles(); } o.resolve(info); return true; }
     }
     return false;
 }

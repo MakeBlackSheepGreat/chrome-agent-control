@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Chrome浏览器通用的Agent操控插件 · 油猴桥
 // @namespace    chrome-agent-control.bridge
-// @version      1.4.0
+// @version      1.4.1
 // @description  Tampermonkey 桥接脚本：连接本机 relay 127.0.0.1:9333，让油猴通道拥有与 MV3 扩展对齐的页面控制能力（读页面/点击/填写/按键/执行JS/事件推送/多标签/多Agent租约/用户协作）。
 // @match        *://*/*
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @grant        GM_info
@@ -25,6 +25,8 @@
 
     function randomHex(n) { var a = new Uint8Array(n); (window.crypto || UW.crypto).getRandomValues(a); var s = ''; for (var i = 0; i < a.length; i++) s += a[i].toString(16).padStart(2, '0'); return s; }
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    // 桥在 document-start 就连接 relay（大站点 / 后台标签的 load 可能很晚），依赖 DOM 的动作先等到 DOMContentLoaded
+    function domReady(timeout) { return new Promise(function (resolve) { if (document.readyState !== 'loading') { resolve(true); return; } var done = false; function fin() { if (done) return; done = true; try { document.removeEventListener('DOMContentLoaded', fin); } catch (e) {} resolve(true); } document.addEventListener('DOMContentLoaded', fin); setTimeout(fin, timeout || 15000); }); }
 
     var tabId = null;
     try { tabId = sessionStorage.getItem(TAB_KEY); } catch (e) {}
@@ -149,6 +151,8 @@
     }
 
     async function dispatch(action, p) {
+        // us_open / us_bind / us_close_bound 只操作 GM 句柄，不依赖 DOM；其余动作等 DOM 可查询后再执行
+        if (action !== 'us_open' && action !== 'us_bind' && action !== 'us_close_bound') await domReady(15000);
         switch (action) {
             case 'text': { var d = getDoc(p.frameId); var el = p.selector ? d.querySelector(p.selector) : d.body; if (!el) throw new Error('找不到元素: ' + p.selector); return { text: el.innerText || el.textContent || '', tabId: tabId, title: document.title, url: location.href }; }
             case 'html': { var dh = getDoc(p.frameId); var eh = p.selector ? dh.querySelector(p.selector) : dh.documentElement; if (!eh) throw new Error('找不到元素: ' + p.selector); return { html: eh.outerHTML, tabId: tabId }; }
