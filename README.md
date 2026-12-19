@@ -10,9 +10,9 @@
 ![Local only](https://img.shields.io/badge/relay-127.0.0.1%3A9333-blue)
 ![License MIT](https://img.shields.io/badge/license-MIT-yellow)
 
-> **English summary**: A local-first Chrome/Edge (Chromium) Agent control plugin + DSH Skill. A Manifest V3 extension lives inside your real browser profile (no relaunch, no cloned cookies, no separate automation browser), connects outbound to a zero-dependency loopback relay, and exposes a CLI with full-duplex event streaming, per-tab multi-Agent leases, cross-origin iframe support, and built-in user-cooperation guards.
+> **English summary**: A local-first Chrome/Edge (Chromium) Agent control plugin + DSH Skill. A Manifest V3 extension lives inside your real browser profile (no relaunch, no cloned cookies, no separate automation browser), connects outbound to a zero-dependency loopback relay, and exposes a CLI with full-duplex event streaming, per-tab multi-Agent leases, cross-origin iframe support, a built-in Userscript runtime (standard .user.js + GM_* APIs, native userScripts API or automatic debugger fallback), and built-in user-cooperation guards.
 
-一个 **MV3 扩展 + 本机零依赖 relay + 命令行工具 + DSH Skill** 的组合。一次加载扩展，长期在线：Agent 可以读页面、点按钮、填表、按真实键鼠、执行 JS、截图、导航、跨域 iframe 操作；扩展也会主动把标签页与页面事件推回 Agent；多个 Agent 可以同时操作不同标签页；需要你登录、扫码、过验证码或做不可逆决定时，它会停下来请你操作。
+一个 **MV3 扩展 + 本机零依赖 relay + 命令行工具 + DSH Skill** 的组合。一次加载扩展，长期在线：Agent 可以读页面、点按钮、填表、按真实键鼠、执行 JS、截图、导航、跨域 iframe 操作；扩展也会主动把标签页与页面事件推回 Agent；多个 Agent 可以同时操作不同标签页；内置轻量 **Userscript（油猴脚本）运行时**，可直接安装、启停标准 `.user.js`；需要你登录、扫码、过验证码或做不可逆决定时，它会停下来请你操作。
 
 ## 为什么不是又一个浏览器自动化工具
 
@@ -95,6 +95,44 @@ Chromium 136+ 已限制在默认用户数据目录上开启 `--remote-debugging-
 | 全双工事件 | `page-watch`、`page-unwatch`、`watchers`、`watch`；`tab_*`、`page_*`、`window_*` 事件 |
 | 多 Agent | `--agent <id>`、`claim`、`release`、`leases`、按标签订阅过滤 |
 | 用户协作 | `agentOpened` / `userBusy` 状态、写保护、让行、`--allow-user-tab`、`--active` |
+| 油猴脚本 | `userscripts`、`us-install`、`us-enable` / `us-disable`、`us-remove`、`us-code`；标准 `.user.js` 元数据与 `GM_*` API；原生 `userScripts` API 不可用时自动 debugger 回退 |
+
+## 油猴脚本（Userscript）支持
+
+内置轻量 Userscript 运行时：不用另装 Tampermonkey，Agent 也能安装、启停、移除标准 `.user.js`，并在匹配页面自动注入执行。
+
+### 使用
+
+```powershell
+.\edge.cmd us-install .\tests\sample-userscript.user.js   # 文件、URL 或 stdin(-)
+.\edge.cmd userscripts                                    # 查看注入模式、已保存/已注册脚本
+.\edge.cmd us-disable <id>
+.\edge.cmd us-enable <id>
+.\edge.cmd us-remove <id>
+.\edge.cmd us-code <id>
+```
+
+### 支持的元数据
+
+`@name`、`@namespace`、`@version`、`@description`、`@match`、`@include`、`@exclude` / `@exclude-match`、`@run-at`、`@grant`、`@require`（安装时抓取并拼接进脚本）。
+
+### GM_* API
+
+`GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`（按脚本命名空间存于页面 localStorage）、`GM_addStyle`、`GM_xmlhttpRequest`（页面 fetch，受 CORS 限制）、`GM_setClipboard`、`GM_openInTab`、`GM_notification`、`GM_log`、`GM_info`、`unsafeWindow`，并兼容 `GM.info`。
+
+### 两种注入模式
+
+| 模式 | 触发条件 | 行为 |
+| --- | --- | --- |
+| `userScripts-api` | 浏览器开放 `chrome.userScripts` | 原生注册，按 `@run-at` 精确时机注入，无调试提示条 |
+| `debugger-fallback` | 浏览器未开放该 API（本机 Edge 160 实测） | 页面加载完成后经 `chrome.debugger` 在页面上下文执行，无需用户开启「允许用户脚本」开关；脚本带幂等标记防重复注入 |
+
+### 限制
+
+- 不支持 Tampermonkey 专有特权 API：`GM_cookie`、`GM_download`、`GM_webRequest`、`GM_registerMenuCommand`、`@resource`、`@connect` 跨域特权；`GM_xmlhttpRequest` 走页面 fetch。
+- 脚本在页面 MAIN world 执行，可读取页面数据，只安装可信脚本；安装来源不明的脚本前请先让用户确认。
+- 禁用、启用、移除或更新脚本后，刷新匹配页面生效；`@include` 仅支持 `*://host/path` 通配形式，不支持正则字面量。
+- 已实测：`tests/sample-userscript.user.js` 安装后打开本地测试页即注入并执行 `GM_setValue` / `GM_addStyle` / `GM_info`；禁用刷新不注入；启用刷新后 `runs` 递增（GM 存储持久）；移除刷新后不再注入。
 
 ## 安装
 
@@ -122,7 +160,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 .\edge.cmd ping --json
 ```
 
-`status` 应显示「扩展: 在线」与版本 1.2.0；`ping --json` 返回扩展名称与标签页数量。
+`status` 应显示「扩展: 在线」与版本 1.3.0；`ping --json` 返回扩展名称与标签页数量。
 
 ## 快速上手
 
@@ -187,8 +225,8 @@ Chrome浏览器通用的Agent操控插件/
 ├─ install.ps1               启动常驻 relay、注册登录自启、生成 token.js 与隐藏启动包装
 ├─ .gitignore                忽略 .runtime/、extension/token.js、生成的 relay-hidden.vbs
 ├─ extension/
-│  ├─ manifest.json          MV3 清单（v1.2.0）
-│  ├─ background.js          service worker：命令执行、事件推送、队列与租约、协作保护
+│  ├─ manifest.json          MV3 清单（v1.3.0，含 userScripts 权限）
+│  ├─ background.js          service worker：命令执行、事件推送、队列与租约、协作保护、油猴脚本运行时
 │  ├─ user-activity.js       仅上报用户真实输入时间戳的内容脚本
 │  ├─ popup.html / popup.js  连接状态弹窗
 │  └─ token.js               本地生成，不入库
@@ -198,7 +236,8 @@ Chrome浏览器通用的Agent操控插件/
 │  └─ relay-hidden.vbs       安装时生成，不入库
 └─ tests/
    ├─ multi-agent.test.mjs   多 Agent / 租约 / 事件隔离回归测试（本地测试页，不依赖外网）
-   └─ probe-expr.js          复杂页面结构探针
+   ├─ probe-expr.js          复杂页面结构探针
+   └─ sample-userscript.user.js  油猴脚本示例与回退注入验证脚本
 ```
 
 ## 测试

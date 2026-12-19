@@ -176,6 +176,24 @@ $edge = "<插件目录>\edge.cmd"
 
 回归测试：`node <插件目录>\tests\multi-agent.test.mjs`（覆盖并行、同页串行、租约互斥/读放行/释放、事件按标签隔离、关闭自动清理）。
 
+## 油猴脚本（Userscript）支持
+
+本 skill 内置轻量 Userscript 运行时（v1.3.0）：Agent 可安装、查看、启停、移除标准 `.user.js`，扩展会在匹配页面自动注入。无需用户另装 Tampermonkey。
+
+| 命令 | 说明 |
+| --- | --- |
+| `userscripts` | 查看 userScripts API 状态、当前注入模式、已保存/已注册脚本 |
+| `us-install <file.user.js \| URL \| ->` | 安装脚本：解析元数据、抓取 `@require`、保存并注册 |
+| `us-enable <id>` / `us-disable <id>` | 启用 / 禁用；刷新匹配页面后生效 |
+| `us-remove <id>` | 移除脚本 |
+| `us-code <id>` | 输出已安装脚本源码 |
+
+- 元数据：`@name`、`@namespace`、`@version`、`@description`、`@match`、`@include`、`@exclude` / `@exclude-match`、`@run-at`、`@grant`、`@require`。`@include` 仅支持 `*://host/path` 通配形式，不支持正则字面量。
+- GM API：`GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues`（localStorage 按脚本命名空间隔离）、`GM_addStyle`、`GM_xmlhttpRequest`（页面 fetch，受 CORS 限制）、`GM_setClipboard`、`GM_openInTab`、`GM_notification`、`GM_log`、`GM_info`、`unsafeWindow`、`GM.info`。
+- 注入模式：优先原生 `chrome.userScripts.register`（`userScripts-api`）；浏览器未开放该 API 时自动回退为页面加载完成后经 `chrome.debugger` 在页面上下文执行（`debugger-fallback`），无需用户开启「允许用户脚本」开关。脚本带幂等标记，重复触发不会重复执行。
+- 限制：不支持 `GM_cookie`、`GM_download`、`GM_webRequest`、`GM_registerMenuCommand`、`@resource`、`@connect` 跨域特权；脚本在页面 MAIN world 运行，可读取页面数据。
+- 协作与安全：安装或启用脚本会改变用户浏览器行为；安装来源不明或用户未明确要求的脚本前，先说明用途并征得确认。不要在用户正在答题、支付或编辑重要内容的页面安装或注入脚本。示例：`tests/sample-userscript.user.js`（匹配 `http://127.0.0.1/*`，仅用于本地测试）。
+
 ## 复杂站点适配（实测记录）
 
 实测对象：哔哩哔哩首页与视频页、超星学习通（chaoxing.com 宣传页 + passport2 登录页）、智慧树（官网 + 登录中心）、网易 163 邮箱首页。结论如下：

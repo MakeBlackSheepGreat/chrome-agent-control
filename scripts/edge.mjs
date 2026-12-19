@@ -70,6 +70,13 @@ const HELP = [
     '  watch --tab id1,id2             只接收指定标签页的事件（多 Agent 各自订阅自己的页面）',
     '  不同标签页的命令并行执行；同一标签页的命令自动串行排队；租约冲突时写操作会被拒绝并说明持有者',
     '',
+    '油猴脚本（Userscript）:',
+    '  userscripts                     查看 userScripts API 状态、已注册与已保存脚本列表',
+    '  us-install <file.user.js | URL | ->   安装油猴脚本（自动解析元数据、@require 抓取、注册注入）',
+    '  us-enable <id> / us-disable <id>      启用 / 禁用脚本',
+    '  us-remove <id>                  移除脚本',
+    '  us-code <id>                    输出已安装脚本源码',
+    '',
     '通用选项: --tab <tabId>  --index <n>  --timeout <ms>  --json  --events <列表>  --agent <id>',
     '环境变量: EDGE_CONTROL_RELAY 覆盖默认 ws://127.0.0.1:9333',
 ].join('\n');
@@ -357,6 +364,57 @@ async function main() {
             if (opts.json) { show(r); return; }
             console.log('标签 [' + r.tabId + '] ' + (r.title || '') + ' — ' + r.url);
             for (const f of r.frames) console.log('  frameId=' + f.frameId + (f.isTop ? ' (顶层)' : '') + '  nodes=' + f.nodes + '  inputs=' + f.inputs + '  textLen=' + f.textLen + '\n      ' + f.url);
+            return;
+        }
+        case 'userscripts': {
+            const r = await call('userscript_status', {});
+            if (opts.json) { show(r); return; }
+            console.log('userScripts API: ' + (r.apiAvailable ? '可用' : '不可用'));
+            console.log('注入模式: ' + (r.mode === 'userScripts-api' ? '原生 userScripts API' : 'debugger 回退注入（页面加载完成时自动执行）'));
+            if (r.apiError) console.log('API 提示: ' + r.apiError);
+            console.log('已保存 ' + r.total + ' 个脚本，已向浏览器注册 ' + r.registered.length + ' 个');
+            for (const s of r.scripts) {
+                const reg = r.registered.indexOf('ec_' + s.id) >= 0 ? '已注册' : '未注册';
+                console.log('  [' + s.id + '] ' + s.name + (s.version ? ' v' + s.version : '') + '  ' + (s.enabled ? '已启用' : '已禁用') + ' / ' + reg);
+                console.log('      匹配: ' + (s.matches.concat(s.includes || [])).join(', ') + (s.runAt ? '  run-at: ' + s.runAt : ''));
+            }
+            return;
+        }
+        case 'us-install': {
+            const src = pos[0];
+            if (!src) throw new Error('用法: us-install <file.user.js | URL | ->');
+            let code;
+            if (src === '-') code = fs.readFileSync(0, 'utf8');
+            else if (/^https?:\/\//.test(src)) { const res = await fetch(src); if (!res.ok) throw new Error('下载脚本失败: HTTP ' + res.status); code = await res.text(); }
+            else code = fs.readFileSync(path.resolve(process.cwd(), src), 'utf8');
+            const r = await call('userscript_install', { code: code }, 90000);
+            if (opts.json) { show(r); return; }
+            console.log('已安装油猴脚本: ' + r.name + (r.version ? ' v' + r.version : '') + '  id=' + r.id);
+            console.log('匹配: ' + r.matches.join(', ') + '  run-at: ' + r.runAt);
+            if (r.syncError) console.log('已保存但注册失败: ' + r.syncError);
+            else if (r.sync && r.sync.mode === 'debugger-fallback') console.log('已保存；当前浏览器未开放 userScripts API，改用 debugger 回退注入：刷新匹配页面后生效（无需额外开关）。');
+            else if (r.sync) console.log('已通过 userScripts API 注册 ' + r.sync.registered + ' 个脚本，刷新匹配的页面后生效。');
+            return;
+        }
+        case 'us-enable':
+        case 'us-disable': {
+            if (!pos[0]) throw new Error('用法: ' + cmd + ' <id>');
+            const r = await call('userscript_enable', { id: pos[0], enabled: cmd === 'us-enable' });
+            if (opts.json) { show(r); return; }
+            console.log('脚本 [' + r.id + '] 已' + (r.enabled ? '启用' : '禁用') + (r.syncError ? '；注册提示: ' + r.syncError : '；刷新页面后生效'));
+            return;
+        }
+        case 'us-remove': {
+            if (!pos[0]) throw new Error('用法: us-remove <id>');
+            const r = await call('userscript_remove', { id: pos[0] });
+            if (opts.json) show(r); else console.log('已移除油猴脚本 [' + r.removed + ']' + (r.syncError ? '；注册提示: ' + r.syncError : ''));
+            return;
+        }
+        case 'us-code': {
+            if (!pos[0]) throw new Error('用法: us-code <id>');
+            const r = await call('userscript_get', { id: pos[0] });
+            if (opts.json) { show(r); return; }
+            console.log(r.code);
             return;
         }
         default:

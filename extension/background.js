@@ -4,7 +4,7 @@
 const RELAY = 'ws://127.0.0.1:9333';
 try { importScripts('token.js'); } catch (e) {}
 const TOKEN = (typeof self !== 'undefined' && self.EDGE_CONTROL_TOKEN) ? self.EDGE_CONTROL_TOKEN : '__RELAY_TOKEN__';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 let ws = null;
 let connectedAt = 0;
 let lastError = '';
@@ -226,6 +226,146 @@ function leaseHolder(tabId) {
     if (!l) return null;
     if (l.expires <= Date.now()) { leases.delete(Number(tabId)); return null; }
     return l;
+}
+
+// ===== 油猴脚本（Userscript）支持 =====
+const US_KEY = 'userscripts';
+const US_NAME = 'Chrome浏览器通用的Agent操控插件';
+async function usLoad() { try { const r = await chrome.storage.local.get(US_KEY); return Array.isArray(r[US_KEY]) ? r[US_KEY] : []; } catch (e) { return []; } }
+async function usSave(list) { await chrome.storage.local.set({ [US_KEY]: list }); }
+let usApiBroken = false;
+function usAvailable() { return !!(chrome.userScripts && chrome.userScripts.register); }
+function usEsc(s) { return String(s).replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'); }
+function usPatternToRegex(p) {
+    const m = String(p).match(/^(\*|https?|file|ftp):\/\/([^/]+)(\/.*)$/);
+    if (!m) return null;
+    const scheme = m[1] === '*' ? 'https?' : usEsc(m[1]);
+    let host;
+    if (m[2] === '*') host = '[^/]+';
+    else if (m[2].indexOf('*.') === 0) host = '(?:[^/]+\\.)?' + usEsc(m[2].slice(2));
+    else host = usEsc(m[2]);
+    const path = m[3].split('*').map(usEsc).join('.*');
+    try { return new RegExp('^' + scheme + '://' + host + '(?::\\d+)?' + path + '$'); } catch (e) { return null; }
+}
+function usUrlMatches(s, url) {
+    const inc = usPatterns((s.matches || []).concat(s.includes || []));
+    const exc = usPatterns(s.excludes || []);
+    let ok = false;
+    for (const p of inc) { const re = usPatternToRegex(p); if (re && re.test(url)) { ok = true; break; } }
+    if (!ok) return false;
+    for (const p of exc) { const re = usPatternToRegex(p); if (re && re.test(url)) return false; }
+    return true;
+}
+function usRunAt(v) {
+    if (v === 'document-start') return 'document_start';
+    if (v === 'document-end') return 'document_end';
+    return 'document_idle';
+}
+function usPatterns(list) {
+    const out = [];
+    for (const p of list || []) {
+        if (typeof p !== 'string') continue;
+        if (/^(\*|https?|file|ftp):\/\/[^/\s]+\//.test(p)) out.push(p);
+    }
+    return Array.from(new Set(out));
+}
+function parseUserscript(code) {
+    const m = code.match(/\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/);
+    if (!m) throw new Error('不是有效的油猴脚本：缺少 ==UserScript== 元数据块');
+    const meta = { name: '', namespace: '', version: '', description: '', matches: [], includes: [], excludes: [], runAt: 'document-idle', grants: [], requires: [] };
+    for (const raw of m[1].split(/\r?\n/)) {
+        const line = raw.replace(/^\s*\/\/\s?/, '').trim();
+        const mm = line.match(/^@(\S+)\s+(.+)$/);
+        if (!mm) continue;
+        const key = mm[1], val = mm[2].trim();
+        if (key === 'name') meta.name = meta.name || val;
+        else if (key === 'namespace') meta.namespace = val;
+        else if (key === 'version') meta.version = val;
+        else if (key === 'description') meta.description = meta.description || val;
+        else if (key === 'match') meta.matches.push(val);
+        else if (key === 'include') meta.includes.push(val);
+        else if (key === 'exclude' || key === 'exclude-match') meta.excludes.push(val);
+        else if (key === 'run-at') meta.runAt = val;
+        else if (key === 'grant') meta.grants.push(val);
+        else if (key === 'require') meta.requires.push(val);
+    }
+    if (!meta.name) throw new Error('油猴脚本缺少 @name');
+    return meta;
+}
+async function usId(meta) {
+    const data = new TextEncoder().encode((meta.namespace || '') + '|' + meta.name);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hash)).slice(0, 8).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+function usBrief(s) {
+    return { id: s.id, name: s.name, namespace: s.namespace || '', version: s.version || '', description: s.description || '', matches: s.matches || [], includes: s.includes || [], excludes: s.excludes || [], runAt: s.runAt || 'document-idle', grants: s.grants || [], requires: s.requires || [], enabled: s.enabled !== false, codeLength: (s.code || '').length, installedAt: s.installedAt || null, updatedAt: s.updatedAt || null };
+}
+function usBuildCode(script) {
+    const info = JSON.stringify({ script: { name: script.name, namespace: script.namespace || '', version: script.version || '', description: script.description || '', matches: script.matches || [], grant: script.grants || [], runAt: script.runAt || 'document-idle' }, scriptHandler: US_NAME, version: '1.3.0' });
+    const lines = [
+        '(function () {',
+        '  if (window.__ec_us_' + script.id + '__) return;',
+        '  window.__ec_us_' + script.id + '__ = true;',
+        '  var __ecPrefix = "__ec_us_' + script.id + '__";',
+        '  var unsafeWindow = window;',
+        '  function GM_getValue(k, d) { try { var v = localStorage.getItem(__ecPrefix + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }',
+        '  function GM_setValue(k, v) { try { localStorage.setItem(__ecPrefix + k, JSON.stringify(v)); } catch (e) {} }',
+        '  function GM_deleteValue(k) { try { localStorage.removeItem(__ecPrefix + k); } catch (e) {} }',
+        '  function GM_listValues() { var out = []; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(__ecPrefix) === 0) out.push(k.slice(__ecPrefix.length)); } return out; }',
+        '  function GM_addStyle(css) { var s = document.createElement("style"); s.textContent = css; (document.head || document.documentElement).appendChild(s); return s; }',
+        '  function GM_log() { try { console.log.apply(console, arguments); } catch (e) {} }',
+        '  function GM_xmlhttpRequest(d) { var init = { method: d.method || "GET", headers: d.headers || {} }; if (d.data !== undefined) init.body = d.data; fetch(d.url, init).then(function (r) { return r.text().then(function (t) { if (d.onload) d.onload({ status: r.status, statusText: r.statusText, responseText: t, response: t, finalUrl: r.url }); }); }).catch(function (e) { if (d.onerror) d.onerror(e); }); }',
+        '  function GM_setClipboard(t) { try { if (navigator.clipboard) navigator.clipboard.writeText(t); } catch (e) {} }',
+        '  function GM_openInTab(url) { return window.open(url, "_blank"); }',
+        '  function GM_notification(o) { try { if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(o.title || "", { body: o.text || "" }); } catch (e) {} }',
+        '  var GM_info = ' + info + ';',
+        '  var GM = { info: GM_info };',
+        '  try {',
+    ];
+    return lines.join('\n') + '\n' + (script.requiresCode || '') + '\n' + script.code + '\n  } catch (e) { console.error("[userscript]", ' + JSON.stringify(script.name) + ', e); }\n})();';
+}
+async function usSync() {
+    const total = (await usLoad()).length;
+    if (!usAvailable()) { usApiBroken = true; return { ok: false, mode: 'debugger-fallback', registered: 0, total: total, note: 'chrome.userScripts 不可用，改用页面加载完成时经 chrome.debugger 注入（无需开启「允许用户脚本」开关）' }; }
+    let existing = [];
+    try { existing = await chrome.userScripts.getScripts(); } catch (e) { usApiBroken = true; return { ok: false, mode: 'debugger-fallback', registered: 0, total: total, note: 'userScripts API 调用失败，改用 debugger 回退注入: ' + (e && e.message ? e.message : e) }; }
+    usApiBroken = false;
+    const ids = existing.map(function (s) { return s.id; }).filter(function (id) { return id.indexOf('ec_') === 0; });
+    if (ids.length) { try { await chrome.userScripts.unregister({ ids: ids }); } catch (e) {} }
+    const list = await usLoad();
+    const regs = [];
+    for (const s of list) {
+        if (!s.enabled) continue;
+        const matches = usPatterns(s.matches.concat(s.includes || []));
+        if (!matches.length) continue;
+        const excludes = usPatterns(s.excludes);
+        const reg = { id: 'ec_' + s.id, matches: matches, js: [{ code: usBuildCode(s) }], runAt: usRunAt(s.runAt), world: 'MAIN', allFrames: false };
+        if (excludes.length) reg.excludeMatches = excludes;
+        regs.push(reg);
+    }
+    try { if (regs.length) await chrome.userScripts.register(regs); }
+    catch (e) { usApiBroken = true; return { ok: false, mode: 'debugger-fallback', registered: 0, total: total, note: 'userScripts.register 失败，改用 debugger 回退注入: ' + (e && e.message ? e.message : e) }; }
+    return { ok: true, mode: 'userScripts-api', registered: regs.length, total: list.length };
+}
+
+// 回退注入：当浏览器未开放 userScripts API 时，在页面加载完成后经 chrome.debugger 在页面上下文执行匹配脚本。
+async function usFallbackInject(tabId, url) {
+    if (!url || !/^https?:\/\//.test(url)) return;
+    if (usAvailable() && !usApiBroken) return;
+    const list = await usLoad();
+    const codes = [];
+    for (const s of list) {
+        if (!s.enabled) continue;
+        if (!usUrlMatches(s, url)) continue;
+        codes.push(usBuildCode(s));
+    }
+    if (!codes.length) return;
+    try {
+        await withDebugger(tabId, async function (sendCmd) {
+            await sendCmd('Runtime.evaluate', { expression: codes.join(';\n'), awaitPromise: false, returnByValue: false });
+        });
+        log('userscript fallback injected into tab ' + tabId + ' (' + codes.length + ' scripts)');
+    } catch (e) { log('userscript fallback inject failed: ' + (e && e.message ? e.message : e)); }
 }
 
 async function dispatch(action, p, agent) {
@@ -491,6 +631,68 @@ async function dispatch(action, p, agent) {
             for (const [tabId, l] of leases) { if (l.expires <= now) { leases.delete(tabId); continue; } list.push({ tabId: Number(tabId), agent: l.agent, expiresAt: l.expires, remainingMs: l.expires - now }); }
             return { leases: list };
         }
+        case 'userscript_status': {
+            const list = await usLoad();
+            let registered = [];
+            let apiError = null;
+            const apiAvailable = usAvailable();
+            if (apiAvailable) { try { registered = (await chrome.userScripts.getScripts()).map(function (s) { return s.id; }); } catch (e) { apiError = e && e.message ? e.message : String(e); } }
+            return { apiAvailable: apiAvailable, apiError: apiError, apiBroken: usApiBroken, mode: (apiAvailable && !apiError && !usApiBroken) ? 'userScripts-api' : 'debugger-fallback', registered: registered, total: list.length, scripts: list.map(usBrief) };
+        }
+        case 'userscript_list': {
+            const list = await usLoad();
+            return { scripts: list.map(usBrief) };
+        }
+        case 'userscript_get': {
+            const list = await usLoad();
+            const item = list.find(function (x) { return x.id === p.id; });
+            if (!item) throw new Error('找不到油猴脚本: ' + p.id);
+            return { id: item.id, name: item.name, version: item.version || '', code: item.code };
+        }
+        case 'userscript_install': {
+            if (typeof p.code !== 'string' || !p.code.trim()) throw new Error('缺少脚本代码');
+            const meta = parseUserscript(p.code);
+            const allMatches = usPatterns(meta.matches.concat(meta.includes));
+            if (!allMatches.length) throw new Error('脚本没有可用的 @match 或 @include 规则（支持 *://host/path 形式）');
+            let requiresCode = '';
+            for (const url of meta.requires) {
+                if (!/^https?:\/\//.test(url)) continue;
+                try {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    requiresCode += '\n// @require ' + url + '\n' + (await res.text()) + '\n';
+                } catch (e) { throw new Error('@require 加载失败（' + url + '）: ' + (e && e.message ? e.message : e)); }
+            }
+            const id = await usId(meta);
+            const list = await usLoad();
+            const idx = list.findIndex(function (x) { return x.id === id; });
+            const now = Date.now();
+            const item = { id: id, name: meta.name, namespace: meta.namespace || '', version: meta.version || '', description: meta.description || '', matches: meta.matches, includes: meta.includes, excludes: meta.excludes, runAt: meta.runAt, grants: meta.grants, requires: meta.requires, requiresCode: requiresCode, code: p.code, enabled: p.enabled !== false, installedAt: idx >= 0 ? list[idx].installedAt : now, updatedAt: now };
+            if (idx >= 0) list[idx] = item; else list.push(item);
+            await usSave(list);
+            let sync = null; let syncError = null;
+            try { sync = await usSync(); } catch (e) { syncError = e && e.message ? e.message : String(e); }
+            return { ok: true, id: id, name: item.name, version: item.version, matches: allMatches, runAt: usRunAt(item.runAt), enabled: item.enabled, requires: item.requires, sync: sync, syncError: syncError };
+        }
+        case 'userscript_remove': {
+            if (!p.id) throw new Error('缺少脚本 id');
+            const list = await usLoad();
+            if (!list.some(function (x) { return x.id === p.id; })) throw new Error('找不到油猴脚本: ' + p.id);
+            await usSave(list.filter(function (x) { return x.id !== p.id; }));
+            let sync = null; let syncError = null;
+            try { sync = await usSync(); } catch (e) { syncError = e && e.message ? e.message : String(e); }
+            return { ok: true, removed: p.id, sync: sync, syncError: syncError };
+        }
+        case 'userscript_enable': {
+            const list = await usLoad();
+            const item = list.find(function (x) { return x.id === p.id; });
+            if (!item) throw new Error('找不到油猴脚本: ' + p.id);
+            item.enabled = p.enabled !== false;
+            await usSave(list);
+            let sync = null; let syncError = null;
+            try { sync = await usSync(); } catch (e) { syncError = e && e.message ? e.message : String(e); }
+            return { ok: true, id: item.id, enabled: item.enabled, sync: sync, syncError: syncError };
+        }
         case 'frames': {
             const t = await getTab(p.tabId);
             let res;
@@ -544,7 +746,9 @@ chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
         getWatchers().then(function (list) {
             if (list && list[tabId]) injectWatcher(tabId, list[tabId]).catch(function () {});
         }).catch(function () {});
+        usFallbackInject(tabId, tab.url || changeInfo.url || '').catch(function () {});
     }
 });
 chrome.windows.onFocusChanged.addListener(function (windowId) { sendEvent('window_focus', { windowId: windowId }); });
+usSync().then(function (r) { log('userscripts synced: ' + JSON.stringify(r)); }).catch(function (e) { log('userscript sync skipped: ' + (e && e.message ? e.message : e)); });
 connect();
