@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Chrome浏览器通用的Agent操控插件",
+  "version": "1.2.0",
+  "description": "Chrome/Edge（Chromium 内核）浏览器通用的本地持久化 Agent 操控插件：扩展常驻后台连接本机 relay，供 AI Agent 操控当前浏览器，并与用户协作让行。",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "activeTab",
+    "storage",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:9333/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "user-activity.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_title": "Chrome浏览器通用的Agent操控插件",
+    "default_popup": "popup.html"
+  }
+}

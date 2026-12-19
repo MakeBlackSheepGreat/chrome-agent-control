@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><style>
+body{font:13px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;margin:14px;width:260px;color:#1b1b1b}
+h1{font-size:13px;line-height:1.35;margin:0 0 8px}
+.row{display:flex;justify-content:space-between;margin:4px 0}
+.k{color:#666}
+.ok{color:#0a7a2f;font-weight:600}.bad{color:#b3261e;font-weight:600}
+.hint{margin-top:10px;padding-top:8px;border-top:1px solid #eee;color:#666;font-size:12px}
+</style></head>
+<body>
+<h1>Chrome浏览器通用的Agent操控插件</h1>
+<div class="row"><span class="k">扩展状态</span><span id="ext">-</span></div>
+<div class="row"><span class="k">本地 Relay</span><span id="relay">-</span></div>
+<div class="row"><span class="k">当前标签</span><span id="tab" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">-</span></div>
+<div class="hint">安装后扩展在后台常驻并自动重连 Relay。Agent 通过本地 Relay 直接操控当前 Edge，无需重启浏览器或重复点击。</div>
+<script src="popup.js"></script>
+</body></html>

@@ -1,0 +1,5 @@
+.runtime/
+extension/token.js
+*.log
+*.tmp
+scripts/relay-hidden.vbs
