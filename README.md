@@ -347,11 +347,11 @@ $edge = ".\edge.cmd"
 | 站点 | 观察与结果 | 说明 |
 | --- | --- | --- |
 | 学习通 / 超星首页 `www.chaoxing.com` | ✅ 已连入并可操作：`text` 读到 1304 字正文；`eval` 读回 3822 个节点、40 张图、8 个 `input`、16 个 `script`、`readyState=complete`；`frames` 仅顶层；`query "input"` 列出 8 个（均为隐藏域）；`scroll --by 500` 生效（`scrollY=500`） | 旧版 1.4.0 打开后约 1 分钟才连入，`open` 已超时，标签未被记为 `agentOpened`（写入需 `--allow-user-tab`）；1.4.1 的 `document-start` + 延迟认领正是为此 |
-| 智慧树 `www.zhihuishu.com` | ⚠️ 用户已登录的课程页 `ai-smart-course-student-pro.zhihuishu.com/singleCourse/...` 与作业考试页 `examloop.zhihuishu.com/exam/...` 在油猴桥下稳定在线（`us-…` 标签），全程未读取其内容；公开官网首页 `www.zhihuishu.com` 新开标签在 1.4.0 下 30 秒内未连入 | 官网首页与登录后页面均为 Vue/Element 动态渲染，待更新 1.4.1 后复测官网 |
+| 智慧树 `www.zhihuishu.com` | ✅ 官网首页与 SPA 搜索页：首页 `text` 读到 1666 字；`eval` 读回 2888 节点、101 个链接、59 张图、5 个 `input`、35 个 `script`；`query "input"` 找到可见搜索框 `#searchValue1`（placeholder「请搜索课程/老师/学校」）；`fill "#searchValue1" "人工智能引论"` 写入并读回成功；`scroll --by 400` 生效；`page-watch` + `watch` 收到 `page_input`；`key Enter` 触发 Vue 搜索，标签经 hash 路由跳到 `#/courseSearch?keyword=…`，tabId 保持，新页面重连后 `text` 读到「共278条 智慧树 相关的结果」与课程卡片（2343 节点） | 官网标签是 Agent 打开的公开页面，因 relay 重启丢失 pending 未被记为 `agentOpened`，写入用 `--allow-user-tab`；不加则被写保护拒绝（已实测）。用户已登录的课程页/作业考试页全程只保持在线，未读取其内容 |
 | 哔哩哔哩 `www.bilibili.com` | ⚠️ `GM_openInTab` 确实打开了标签（标签栏出现「哔哩哔哩 (゜-゜)つロ 干杯~-bilibili」），但 1.4.0 在后台标签上 `document-idle` 迟迟不触发，5 分钟以上未连入，无法继续 `text/query/fill/scroll` | 1.4.1 改为 `document-start` 后待复测 |
 | 网易 163 邮箱 `mail.163.com` | ⚠️ 标签加载到登录后的收件箱标题，但 1.4.0 未连入；该页响应头带 `Content-Security-Policy`（`connect-src` 仅列网易域，不含 `127.0.0.1`），页面上下文的 `ws://` 可能被 CSP 拦截 | 未读取任何邮件内容；CSP 限制属于浏览器安全策略，待更新 1.4.1 后复测确认 |
 
-> 诚实说明：本轮结束时 Tampermonkey 里安装的仍是 1.4.0 桥脚本（Tampermonkey 的脚本更新需要用户在安装页点一次「更新」），因此 B 站、163 邮箱、智慧树官网与学习通的登录后页面尚未取得 1.4.1 的连入数据；上表只记录已经发生的观察，不把待复测写成已通过。
+> 诚实说明：本轮结束时 Tampermonkey 里安装的仍是 1.4.0 桥脚本（脚本更新需要用户在 Tampermonkey 安装页点一次「更新」）。智慧树官网与超星/学习通首页在 1.4.0 下等待 1–2 分钟后最终连入，并完成了上表的实测；B 站与 163 邮箱在 1.4.0 下始终未连入，尚未取得 1.4.1 的复测数据。上表只记录已经发生的观察，不把待复测写成已通过。
 
 本地测试页（Node 本地 HTTP 服务）在 1.4.0 上已完整验证（1.4.1 只改了注入时机、DOM 就绪等待与 open 认领窗口，更新后需回归一次）：`fill` → `click` → `eval` 读回、`type` 在光标处追加、`key Enter` 触发 `keydown`（`isTrusted:false`）、`scroll --by/--to-y/--selector`、`wait`、`nav/back/forward/reload`（tabId 保持，bfcache 保留表单值）、`page-watch` + `watch` 收到 `page_dom/page_click/page_input/page_key/page_submit`、多 Agent 租约互斥与释放、写保护与 relay 重启后写权限恢复、经句柄 `close` 标签、`shot`/`cdp` 明确报错。
 
