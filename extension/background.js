@@ -4,7 +4,7 @@
 const RELAY = 'ws://127.0.0.1:9333';
 try { importScripts('token.js'); } catch (e) {}
 const TOKEN = (typeof self !== 'undefined' && self.EDGE_CONTROL_TOKEN) ? self.EDGE_CONTROL_TOKEN : '__RELAY_TOKEN__';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 let ws = null;
 let connectedAt = 0;
 let lastError = '';
@@ -301,7 +301,7 @@ function usBrief(s) {
     return { id: s.id, name: s.name, namespace: s.namespace || '', version: s.version || '', description: s.description || '', matches: s.matches || [], includes: s.includes || [], excludes: s.excludes || [], runAt: s.runAt || 'document-idle', grants: s.grants || [], requires: s.requires || [], enabled: s.enabled !== false, codeLength: (s.code || '').length, installedAt: s.installedAt || null, updatedAt: s.updatedAt || null };
 }
 function usBuildCode(script) {
-    const info = JSON.stringify({ script: { name: script.name, namespace: script.namespace || '', version: script.version || '', description: script.description || '', matches: script.matches || [], grant: script.grants || [], runAt: script.runAt || 'document-idle' }, scriptHandler: US_NAME, version: '1.3.0' });
+    const info = JSON.stringify({ script: { name: script.name, namespace: script.namespace || '', version: script.version || '', description: script.description || '', matches: script.matches || [], grant: script.grants || [], runAt: script.runAt || 'document-idle' }, scriptHandler: US_NAME, version: '1.4.0' });
     const lines = [
         '(function () {',
         '  if (window.__ec_us_' + script.id + '__) return;',

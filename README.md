@@ -10,9 +10,9 @@
 ![Local only](https://img.shields.io/badge/relay-127.0.0.1%3A9333-blue)
 ![License MIT](https://img.shields.io/badge/license-MIT-yellow)
 
-> **English summary**: A local-first Chrome/Edge (Chromium) Agent control plugin + DSH Skill. A Manifest V3 extension lives inside your real browser profile (no relaunch, no cloned cookies, no separate automation browser), connects outbound to a zero-dependency loopback relay, and exposes a CLI with full-duplex event streaming, per-tab multi-Agent leases, cross-origin iframe support, a built-in Userscript runtime (standard .user.js + GM_* APIs, native userScripts API or automatic debugger fallback), and built-in user-cooperation guards.
+> **English summary**: A local-first Chrome/Edge (Chromium) Agent control plugin + DSH Skill. A Manifest V3 extension lives inside your real browser profile (no relaunch, no cloned cookies, no separate automation browser), connects outbound to a zero-dependency loopback relay, and exposes a CLI with full-duplex event streaming, per-tab multi-Agent leases, cross-origin iframe support, a built-in Userscript runtime (standard .user.js + GM_* APIs, native userScripts API or automatic debugger fallback), and built-in user-cooperation guards. Since v1.4.0 a standalone Tampermonkey bridge (`userscript/bridge.user.js`) provides the same control primitives without loading the extension.
 
-一个 **MV3 扩展 + 本机零依赖 relay + 命令行工具 + DSH Skill** 的组合。一次加载扩展，长期在线：Agent 可以读页面、点按钮、填表、按真实键鼠、执行 JS、截图、导航、跨域 iframe 操作；扩展也会主动把标签页与页面事件推回 Agent；多个 Agent 可以同时操作不同标签页；内置轻量 **Userscript（油猴脚本）运行时**，可直接安装、启停标准 `.user.js`；需要你登录、扫码、过验证码或做不可逆决定时，它会停下来请你操作。
+一个 **MV3 扩展 + 本机零依赖 relay + 命令行工具 + DSH Skill** 的组合。一次加载扩展，长期在线：Agent 可以读页面、点按钮、填表、按真实键鼠、执行 JS、截图、导航、跨域 iframe 操作；扩展也会主动把标签页与页面事件推回 Agent；多个 Agent 可以同时操作不同标签页；内置轻量 **Userscript（油猴脚本）运行时**，可直接安装、启停标准 `.user.js`；需要你登录、扫码、过验证码或做不可逆决定时，它会停下来请你操作。v1.4.0 起还提供 **Tampermonkey 通道（油猴桥）**：不加载扩展，只装一个 Tampermonkey 脚本，同样能读写页面、导航、收事件、多 Agent 租约与协作让行。
 
 ## 为什么不是又一个浏览器自动化工具
 
@@ -96,6 +96,7 @@ Chromium 136+ 已限制在默认用户数据目录上开启 `--remote-debugging-
 | 多 Agent | `--agent <id>`、`claim`、`release`、`leases`、按标签订阅过滤 |
 | 用户协作 | `agentOpened` / `userBusy` 状态、写保护、让行、`--allow-user-tab`、`--active` |
 | 油猴脚本 | `userscripts`、`us-install`、`us-enable` / `us-disable`、`us-remove`、`us-code`；标准 `.user.js` 元数据与 `GM_*` API；原生 `userScripts` API 不可用时自动 debugger 回退 |
+| 油猴桥（Tampermonkey 通道，v1.4.0） | `us-bridge` 生成带本机令牌的桥脚本；`--channel auto/us/ext` 选通道；不加载扩展也能 `open/nav/text/html/query/click/fill/type/key/scroll/wait/eval/frames/watch/claim/lease`，与扩展共用协作保护 |
 
 ## 油猴脚本（Userscript）支持
 
@@ -134,6 +135,69 @@ Chromium 136+ 已限制在默认用户数据目录上开启 `--remote-debugging-
 - 禁用、启用、移除或更新脚本后，刷新匹配页面生效；`@include` 仅支持 `*://host/path` 通配形式，不支持正则字面量。
 - 已实测：`tests/sample-userscript.user.js` 安装后打开本地测试页即注入并执行 `GM_setValue` / `GM_addStyle` / `GM_info`；禁用刷新不注入；启用刷新后 `runs` 递增（GM 存储持久）；移除刷新后不再注入。
 
+## 油猴桥：Tampermonkey 通道（v1.4.0）
+
+不加载本扩展，只装一个 Tampermonkey 脚本，也能获得与扩展对齐的操控能力。relay 同时接受两种浏览器侧角色：`/ext`（MV3 扩展）与 `/us`（Tampermonkey 里运行的 `userscript/bridge.user.js`）。
+
+> 两个「油猴」不是一回事：上一节是**扩展内置**的 Userscript 运行时（需要扩展在线）；本节是**外部 Tampermonkey** 承载的桥接脚本，与扩展互不依赖。两者可以同时装，互不干扰。
+
+### 安装（一次）
+
+```powershell
+.\edge.cmd us-bridge      # 把模板填入本机令牌与版本，生成 .runtime/userscript/bridge.user.js
+```
+
+用 Edge / Chrome 打开生成的 `file:///.../.runtime/userscript/bridge.user.js`（或把文件拖进浏览器窗口），Tampermonkey 弹出安装页后点「安装」。之后**任意普通网页标签**都会自动连回 `ws://127.0.0.1:9333/us?token=…`。
+
+- 生成的脚本内含本机 relay 令牌，等同于 `.runtime/token`，不要外传、不要提交到仓库（`.runtime/` 已在 `.gitignore`）。
+- 安装前已打开的标签要刷新一次才会加载桥；之后新开的标签自动生效。
+- 元数据：`@match *://*/*`、`@run-at document-idle`、`@noframes`、`@grant GM_openInTab / GM_xmlhttpRequest / GM_info / unsafeWindow`；`edge://`、`chrome://`、扩展商店、内置 PDF 阅读器等特权页面同样无法注入。
+- relay 重启后桥会自动重连（800ms 起、上限 5s 退避），标签 id 不变。
+
+### 通道选择
+
+| 方式 | 行为 |
+| --- | --- |
+| `--channel auto`（默认） | 命令带 `--tab us-…` 且该标签在线 → 油猴桥；否则扩展在线走扩展；扩展离线而油猴桥在线 → 走油猴桥 |
+| `--channel us` / 环境变量 `EDGE_CHANNEL=us` | 强制油猴桥 |
+| `--channel ext` / `EDGE_CHANNEL=ext` | 强制扩展（扩展离线直接报错） |
+
+`edge status` 同时显示扩展与油猴桥的连接数、版本和当前通道。油猴标签的 tabId 形如 `us-86b6a857da8a`（桥在标签的 `sessionStorage` 里生成，同标签刷新、跳转、前进后退都保持不变），`tabs` 输出带 `(油猴)` 标记，只列出当前在线的标签。
+
+### 能力对照
+
+| 能力 | 扩展通道 | 油猴桥通道 | 说明 |
+| --- | --- | --- | --- |
+| `tabs` / `active` / `ping` / `status` | ✅ | ✅ | 油猴侧由 relay 维护标签目录；`windowId`/`index` 为占位 0，`active` 表示最近聚焦的油猴标签 |
+| `open`（默认后台）/ `nav` / `reload` / `back` / `forward` | ✅ | ✅ | 油猴侧用 `GM_openInTab`；导航类命令等待新页面 `complete` 后返回，跳转后 tabId 不变 |
+| `close` | ✅ | ⚠️ 有条件 | 能关闭**由本桥 `GM_openInTab` 打开、且发起标签仍在线**的标签（经句柄 `handle.close()`）；其它标签浏览器拒绝脚本关闭，返回明确错误，请用户手动关 |
+| `text` / `html` / `query` / `wait` | ✅ | ✅ | 选择器语义一致 |
+| `click` | ✅ 合成 / `--real` 真实鼠标 | ✅ 合成 / `--real` 合成鼠标序列 | 油猴通道 `--real` 仍是 `isTrusted=false` 的 `mousedown/mouseup/click` 序列 |
+| `fill` | ✅ | ✅ | 原生 value setter + `input`/`change` 事件，兼容 React/Vue 受控输入；支持 checkbox / radio / contenteditable |
+| `type` | ✅ CDP `Input.insertText` | ✅ `execCommand('insertText')` + 受控值回退 | 带 `--selector` 时先全选再输入（替换）；不带时在当前光标处插入 |
+| `key` | ✅ CDP 真实按键 | ✅ 合成 `keydown/keyup` | 油猴侧 `isTrusted=false`；Enter 提交表单、空格勾选复选框、方向键/PageUp/PageDown/Home/End 滚动为模拟实现 |
+| `scroll` | ✅ | ✅ | `--by`、`--to-y`、`--selector` 均可用 |
+| `eval` | ✅ 页面 MAIN world，`userGesture` | ✅ `unsafeWindow.eval` | 自动 await Promise、按值返回；不等价于真实用户手势（如 `video.play()` 可能受自动播放策略限制） |
+| `frames` / `--frame` | ✅ 含跨域 iframe | ⚠️ 仅同源 iframe | 跨域 iframe 会列出但标记 `accessible:false`，访问其内部会报错 |
+| `page-watch` / `page-unwatch` / `watchers` / `watch` | ✅ | ✅ | 事件名与字段一致：`page_dom` `page_click` `page_input` `page_submit` `page_key` `page_watch_ready` `page_heartbeat`；`tab_created/tab_updated/tab_activated` 由 relay 按桥上报合成；油猴侧无 `window_*` 事件，`tab_removed` 的窗口归属信息为空 |
+| 多 Agent：`--agent` / `claim` / `release` / `leases` / `watch --tab` | ✅ | ✅ | 同一套 relay 租约、串行队列与事件过滤，`us-…` 字符串 id 直接可用 |
+| 用户协作：写保护 / 8 秒让行 / `--allow-user-tab` / `agentOpened` / `userBusy` | ✅ | ✅ | 桥只上报 `isTrusted` 的真实输入时间戳；Agent 打开的标签记在 `.runtime/us-opened.json`，relay 重启后写权限自动恢复 |
+| `activate` | ✅ 切标签并聚焦窗口 | ⚠️ 仅 `window.focus()` | 浏览器可能忽略，不保证切到前台；不要依赖它抢焦点 |
+| `shot` 截图 | ✅ | ❌ | 油猴 API 无截屏能力，明确报错并提示改用扩展通道 |
+| `cdp` 原始调试命令 | ✅ | ❌ | 油猴拿不到 `chrome.debugger`，明确报错；用 `eval` / DOM 原语替代 |
+| 扩展内置 Userscript 运行时（`userscripts` / `us-install` 等） | ✅ | ❌ | 由扩展提供；扩展离线时这些命令会提示需要扩展 |
+
+### 油猴通道实测记录（Edge 160 + Tampermonkey Beta 5.6.6242，自研扩展已禁用）
+
+- `status`：扩展未连接、油猴桥在线；`ping` 返回 `channel:"userscript"`、版本 1.4.0；`--channel us` 强制走油猴，`--channel ext` 在扩展离线时给出明确错误。
+- 写原语：`fill #box "hello-userscript"` → `click #go` → `eval` 读回 `hello-userscript`；`type` 在光标处追加成功；`key Enter` 触发页面 `keydown` 监听（`isTrusted:false`）；`scroll --by / --to-y / --selector` 正确；`wait` 命中。
+- 导航：`nav`（约 0.7s）、`back`、`forward`、`reload` 全部完成且 tabId 保持 `us-8d31f1f05c9c`；`back` 回到上一页时表单值由浏览器 bfcache 保留。
+- 事件：`page-watch` 后 `watch --events tab,page --tab us-… --json` 实时收到 `page_click`、`page_dom`、`page_input`、`page_key`、`page_submit`，每条 `data.tabId` 为 `us-…` 字符串；`watchers` 能列出并移除监听。
+- 多 Agent：A `claim` 后 B `claim` 与 B 写入均被拒，A 写入成功；B `release` 被拒，A 释放后 B 写入成功。
+- 协作保护：对非 Agent 打开的测试标签 `fill` 被拒并提示 `--allow-user-tab`；relay 重启后 5 个标签自动重连，Agent 打开的标签仍可写。
+- `close`：经句柄关闭 `GM_openInTab` 打开的标签成功（231ms）；无句柄的旧标签返回明确错误且标签仍在。
+- `shot` / `cdp` 返回不支持提示。
+
 ## 安装
 
 **环境要求**：Windows 10/11、Chrome 或 Edge（Chromium 内核）、Node.js ≥ 22。无需安装任何 npm 包。
@@ -160,7 +224,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 .\edge.cmd ping --json
 ```
 
-`status` 应显示「扩展: 在线」与版本 1.3.0；`ping --json` 返回扩展名称与标签页数量。
+`status` 应显示「扩展: 在线」与版本 1.4.0（或「油猴桥: 在线」及已连接的标签数）；`ping --json` 返回名称与标签页数量。只用 Tampermonkey 时无需加载扩展：执行 `.\edge.cmd us-bridge` 并按「油猴桥」一节安装生成的桥脚本即可。
 
 ## 快速上手
 
@@ -208,7 +272,8 @@ $edge = ".\edge.cmd"
 
 ## 安全模型与已知限制
 
-- relay 仅绑定回环地址，扩展主动外连；令牌只存在本地 `.runtime/token` 与被忽略的 `extension/token.js`。
+- relay 仅绑定回环地址，扩展与油猴桥都主动外连；令牌只存在本地 `.runtime/token`、被忽略的 `extension/token.js` 与 `edge us-bridge` 生成的 `.runtime/userscript/bridge.user.js`。仓库里的 `userscript/bridge.user.js` 只是含占位符的模板。
+- 油猴桥运行在 Tampermonkey 沙箱里、经 `unsafeWindow` 触达页面，权限上限即 Tampermonkey 本身：拿不到截图与原始 CDP，跨域 iframe 不可读，键鼠事件是合成事件（`isTrusted=false`）。
 - `eval`、真实按键/鼠标、截图通过 `chrome.debugger` 执行，会在页面顶部短暂出现调试提示条，命令结束自动分离；标签页已打开 DevTools 时附加会失败。
 - 受保护页面（`edge://`、`chrome://`、扩展商店、内置 PDF 阅读器）不能注入脚本。
 - closed Shadow DOM 不能访问；open Shadow DOM 可用 `eval` 操作。
@@ -225,15 +290,17 @@ Chrome浏览器通用的Agent操控插件/
 ├─ install.ps1               启动常驻 relay、注册登录自启、生成 token.js 与隐藏启动包装
 ├─ .gitignore                忽略 .runtime/、extension/token.js、生成的 relay-hidden.vbs
 ├─ extension/
-│  ├─ manifest.json          MV3 清单（v1.3.0，含 userScripts 权限）
+│  ├─ manifest.json          MV3 清单（v1.4.0，含 userScripts 权限）
 │  ├─ background.js          service worker：命令执行、事件推送、队列与租约、协作保护、油猴脚本运行时
 │  ├─ user-activity.js       仅上报用户真实输入时间戳的内容脚本
 │  ├─ popup.html / popup.js  连接状态弹窗
 │  └─ token.js               本地生成，不入库
 ├─ scripts/
-│  ├─ relay.mjs              手写 WebSocket 中继（零依赖）
-│  ├─ edge.mjs               控制 CLI
+│  ├─ relay.mjs              手写 WebSocket 中继（零依赖）：/ext 扩展、/us 油猴桥、/agent CLI 三角色
+│  ├─ edge.mjs               控制 CLI（--channel auto|ext|us；us-bridge 生成桥脚本）
 │  └─ relay-hidden.vbs       安装时生成，不入库
+├─ userscript/
+│  └─ bridge.user.js         油猴桥（Tampermonkey）脚本模板：令牌/版本为占位符，由 edge us-bridge 生成运行副本
 └─ tests/
    ├─ multi-agent.test.mjs   多 Agent / 租约 / 事件隔离回归测试（本地测试页，不依赖外网）
    ├─ probe-expr.js          复杂页面结构探针
@@ -248,6 +315,20 @@ node .\tests\multi-agent.test.mjs
 
 测试通过本目录 `.runtime/token` 连接正在运行的 relay，需要浏览器已加载扩展并在线。当前覆盖 17 项断言：两 Agent 独立标签、不同标签并行、同标签串行、租约互斥、读放行、释放后可写、各自页面事件接收、事件不串台、关闭自动清理租约等，全部通过。
 
+油猴桥通道需要真实的 Tampermonkey 环境，不包含在离线自动测试里；可按下表手工冒烟（先 `edge us-bridge` 安装桥脚本，并确认 `edge status` 显示油猴桥在线、`edge tabs` 里有 `(油猴)` 标签）：
+
+| 步骤 | 命令（`$T` 为 `edge open` 返回的 `us-…`） | 期望 |
+| --- | --- | --- |
+| 打开工作标签 | `edge open http://127.0.0.1:9335/test?agent=1` | 返回 `us-…`，`tabs` 中该标签 `agentOpened:true` |
+| 填写并点击 | `edge fill "#box" "hello" --tab $T`；`edge click "#go" --tab $T`；`edge eval "document.getElementById('out').textContent" --tab $T` | 读回 `hello` |
+| 追加与按键 | `edge eval "var b=document.getElementById('box');b.focus();b.setSelectionRange(b.value.length,b.value.length)" --tab $T`；`edge type " 追加" --tab $T` | 值变为 `hello 追加` |
+| 导航 | `edge nav http://127.0.0.1:9335/test?agent=2 --tab $T`；`edge back --tab $T`；`edge reload --tab $T` | 每次返回同一 `us-…`，URL 正确 |
+| 事件流 | `edge page-watch body --events dom,click,input,keydown,submit --tab $T`；另一终端 `edge watch --events tab,page --tab $T --json`；再触发 fill/click/key | 收到 `page_input` `page_click` `page_dom` `page_key`，`data.tabId` 为 `us-…` |
+| 协作保护 | `edge fill "#box" x --tab <非 agentOpened 的 us-…>` | 被拒并提示 `--allow-user-tab` |
+| 多 Agent 租约 | `edge claim $T --agent A`；`edge fill "#box" x --tab $T --agent B` | B 被拒；`edge release $T --agent A` 后 B 可写 |
+| 关闭 | `edge close $T` | 由 `GM_openInTab` 打开的标签真正关闭 |
+
+以上八组在 Edge 160 + Tampermonkey Beta 5.6.6242、扩展禁用的条件下全部通过（详见「油猴桥」一节的实测记录）。
 ## License
 
 [MIT](LICENSE) © 2026 MakeBlackSheepGreat

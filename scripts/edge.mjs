@@ -11,6 +11,8 @@ const TOKEN_FILE = path.join(RUNTIME, 'token');
 const SHOT_DIR = path.join(RUNTIME, 'shots');
 const RELAY = process.env.EDGE_CONTROL_RELAY || 'ws://127.0.0.1:9333';
 const HTTP_BASE = RELAY.replace(/^ws/, 'http');
+// tabId 双通道：扩展通道是数字，油猴桥通道是字符串（如 us-86b6a857da8a），这里只把纯数字转成 Number。
+function normTabId(v) { if (v === undefined || v === null || v === '') return undefined; const s = String(v).trim(); return /^\d+$/.test(s) ? Number(s) : s; }
 
 const HELP = [
     'Chrome浏览器通用的Agent操控插件 —— 持久化控制当前正在运行的 Chrome / Edge（扩展 + 本机 relay）',
@@ -77,12 +79,16 @@ const HELP = [
     '  us-remove <id>                  移除脚本',
     '  us-code <id>                    输出已安装脚本源码',
     '',
-    '通用选项: --tab <tabId>  --index <n>  --timeout <ms>  --json  --events <列表>  --agent <id>',
+    '双通道（扩展 / 油猴桥）:',
+    '  --channel auto|ext|us（或环境变量 EDGE_CHANNEL，默认 auto）：auto 优先扩展，扩展离线时自动走油猴桥；',
+    '  us 强制油猴通道；ext 强制扩展通道。状态见 edge status。',
+    '',
+    '通用选项: --tab <tabId>  --index <n>  --timeout <ms>  --json  --events <列表>  --agent <id>  --channel <auto|ext|us>',
     '环境变量: EDGE_CONTROL_RELAY 覆盖默认 ws://127.0.0.1:9333',
 ].join('\n');
 
 const rawArgs = process.argv.slice(2);
-const opts = { json: false, full: false, real: false, inactive: false, tab: undefined, index: 0, timeout: undefined, max: undefined, selector: undefined, by: undefined, toY: undefined, format: 'png', events: undefined, agent: undefined, frame: undefined, active: false, allowUserTab: false };
+const opts = { json: false, full: false, real: false, inactive: false, tab: undefined, index: 0, timeout: undefined, max: undefined, selector: undefined, by: undefined, toY: undefined, format: 'png', events: undefined, agent: undefined, frame: undefined, active: false, allowUserTab: false, channel: undefined };
 const pos = [];
 for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i];
@@ -103,6 +109,7 @@ for (let i = 0; i < rawArgs.length; i++) {
     else if (a === '--frame') opts.frame = rawArgs[++i];
     else if (a === '--active') opts.active = true;
     else if (a === '--allow-user-tab') opts.allowUserTab = true;
+    else if (a === '--channel') opts.channel = rawArgs[++i];
     else if (a === '-h' || a === '--help') opts.help = true;
     else if (a.startsWith('--') && a.length > 2) throw new Error('未知选项: ' + a);
     else pos.push(a);
@@ -113,17 +120,21 @@ function readToken() { try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); 
 async function health() { try { const r = await fetch(HTTP_BASE + '/health', { cache: 'no-store' }); return await r.json(); } catch (e) { return null; } }
 
 function currentAgent() { return opts.agent || process.env.EDGE_AGENT_ID || 'default'; }
+function currentChannel() { return opts.channel || process.env.EDGE_CHANNEL || 'auto'; }
 
-async function call(action, params, timeoutMs) {
+async function call(action, params, timeoutMs, channelOverride) {
     const h = await health();
     if (!h || !h.ok) throw new Error('本地 relay 未运行：先运行 install.ps1（或 node scripts/relay.mjs）');
-    if (!h.ext) throw new Error('扩展未连接 Relay：确认 Chrome/Edge 已打开，且扩展管理页中「Chrome浏览器通用的Agent操控插件」已启用');
+    const ch = channelOverride || currentChannel();
+    if (ch === 'us') { if (!h.us) throw new Error('油猴桥未连接：确认 Tampermonkey 已安装并启用 userscript/bridge.user.js，且至少打开了一个网页'); }
+    else if (ch === 'ext') { if (!h.ext) throw new Error('扩展未连接 Relay：确认 Chrome/Edge 已打开，且扩展管理页中「Chrome浏览器通用的Agent操控插件」已启用'); }
+    else if (!h.ext && !h.us) throw new Error('没有可用通道：扩展未连接，油猴桥也未连接（安装 userscript/bridge.user.js 并打开任意网页即可）');
     const token = readToken();
     const wait = timeoutMs || 120000;
     return await new Promise((resolve, reject) => {
         let done = false;
         let ws;
-        try { ws = new WebSocket(RELAY + '/agent?token=' + encodeURIComponent(token) + '&agent=' + encodeURIComponent(currentAgent())); } catch (e) { reject(e); return; }
+        try { ws = new WebSocket(RELAY + '/agent?token=' + encodeURIComponent(token) + '&agent=' + encodeURIComponent(currentAgent()) + '&channel=' + encodeURIComponent(channelOverride || currentChannel())); } catch (e) { reject(e); return; }
         const timer = setTimeout(() => finish(new Error('等待扩展响应超时（' + wait + ' ms）')), wait + 5000);
         function finish(err, val) { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) {} if (err) reject(err); else resolve(val); }
         ws.addEventListener('open', () => { ws.send(JSON.stringify({ id: 1, action: action, params: params || {}, timeout: wait })); });
@@ -141,11 +152,11 @@ async function watchEvents(events, timeoutMs, tabs) {
     await new Promise((resolve, reject) => {
         let done = false;
         let ws;
-        try { ws = new WebSocket(RELAY + '/agent?token=' + encodeURIComponent(token) + '&agent=' + encodeURIComponent(currentAgent())); } catch (e) { reject(e); return; }
+        try { ws = new WebSocket(RELAY + '/agent?token=' + encodeURIComponent(token) + '&agent=' + encodeURIComponent(currentAgent()) + '&channel=' + encodeURIComponent(currentChannel())); } catch (e) { reject(e); return; }
         let timer = null;
         function finish(err) { if (done) return; done = true; if (timer) clearTimeout(timer); try { ws.close(); } catch (e) {} if (err) reject(err); else resolve(); }
         ws.addEventListener('open', () => {
-            ws.send(JSON.stringify({ type: 'subscribe', events: events, tabs: tabs && tabs.length ? tabs : undefined }));
+            ws.send(JSON.stringify({ type: 'subscribe', events: events, tabs: tabs && tabs.length ? tabs : undefined, channel: currentChannel() }));
             console.error('[watch] 已订阅 ' + events.join(',') + (tabs && tabs.length ? '（仅标签 ' + tabs.join(',') + '）' : '') + '；扩展推送的事件将实时输出' + (timeoutMs > 0 ? '（' + timeoutMs + ' ms 后自动结束）' : '（Ctrl+C 结束）'));
             if (timeoutMs > 0) timer = setTimeout(() => finish(null), timeoutMs);
         });
@@ -169,31 +180,49 @@ function printTab(t) { if (!t) return; console.log('[' + t.id + '] ' + (t.title 
 
 async function main() {
     if (opts.help || !cmd || cmd === 'help') { console.log(HELP); return; }
-    const tabParam = opts.tab === undefined ? undefined : Number(opts.tab);
+    // 扩展通道的 tabId 是数字；油猴通道的 tabId 形如 us-xxxxxxxxxxxx，必须原样透传
+    const tabParam = opts.tab === undefined ? undefined : (/^\d+$/.test(String(opts.tab)) ? Number(opts.tab) : String(opts.tab));
     const frameParam = opts.frame === undefined ? undefined : Number(opts.frame);
 
     switch (cmd) {
         case 'ping': { const r = await call('ping', {}); show(r); return; }
         case 'status': {
             const h = await health();
-            if (!h || !h.ok) { console.log('relay: 未运行'); console.log('请先运行 install.ps1 启动 relay 并在 Edge 加载扩展'); return; }
+            if (!h || !h.ok) { console.log('relay: 未运行'); console.log('请先运行 install.ps1 启动 relay 并在浏览器加载扩展或油猴桥'); return; }
             console.log('relay: 运行中 (pid ' + h.pid + ', ' + HTTP_BASE + ')');
             console.log('扩展: ' + (h.ext ? '在线（已连接 relay）' : '未连接'));
+            console.log('油猴桥: ' + (h.us > 0 ? '在线（' + h.us + ' 个标签连接）' : '未连接'));
+            const chan = currentChannel();
+            console.log('通道: ' + chan + ' → ' + ((chan === 'us' || (!h.ext && h.us > 0 && chan === 'auto')) ? '油猴桥' : (h.ext ? '扩展' : (h.us > 0 ? '油猴桥' : '无可用通道'))));
             if (h.ext) {
                 try {
-                    const p = await call('ping', {});
-                    const a = await call('active', {});
-                    console.log('扩展版本: ' + p.version + '，标签页总数: ' + p.tabs);
+                    const p = await call('ping', {}, undefined, 'ext');
+                    const a = await call('active', {}, undefined, 'ext');
+                    console.log('扩展版本: ' + p.version + '，扩展标签页总数: ' + p.tabs);
                     console.log('当前标签: [' + a.tab.id + '] ' + (a.tab.title || '(无标题)'));
                     console.log('          ' + a.tab.url);
                 } catch (e) { console.log('扩展通信失败: ' + e.message); }
             }
+            if (h.us > 0) {
+                try {
+                    const p = await call('ping', {}, undefined, 'us');
+                    console.log('油猴桥版本: ' + p.version + '，油猴标签页: ' + p.tabs + ' 个（id 以 us- 开头）');
+                } catch (e) { console.log('油猴桥通信失败: ' + e.message); }
+            }
             return;
         }
         case 'tabs': {
-            const r = await call('tabs', {});
+            const h = await health();
+            let r;
+            const chan = currentChannel();
+            if (chan === 'ext') r = await call('tabs', {}, undefined, 'ext');
+            else if (chan === 'us' || !(h && h.ext)) r = await call('tabs', {}, undefined, 'us');
+            else {
+                r = await call('tabs', {}, undefined, 'ext');
+                if (h && h.us > 0) { try { const u = await call('tabs', {}, undefined, 'us'); r.tabs = r.tabs.concat(u.tabs || []); } catch (e) {} }
+            }
             if (opts.json) { show(r); return; }
-            for (const t of r.tabs) console.log((t.active ? '* ' : '  ') + '[' + t.id + '] ' + (t.title || '(无标题)') + '\n      ' + t.url);
+            for (const t of r.tabs) console.log((t.active ? '* ' : '  ') + '[' + t.id + ']' + (t.channel === 'userscript' ? ' (油猴)' : '') + ' ' + (t.title || '(无标题)') + '\n      ' + t.url);
             return;
         }
         case 'active': { const r = await call('active', {}); if (opts.json) show(r); else printTab(r.tab); return; }
@@ -212,9 +241,9 @@ async function main() {
         case 'reload': { const r = await call('reload', { tabId: tabParam, timeout: opts.timeout || 30000, allowUserTab: opts.allowUserTab }, (opts.timeout || 30000) + 15000); if (opts.json) show(r); else { console.log('已刷新:'); printTab(r); } return; }
         case 'back': { const r = await call('back', { tabId: tabParam, allowUserTab: opts.allowUserTab }); if (opts.json) show(r); else printTab(r); return; }
         case 'forward': { const r = await call('forward', { tabId: tabParam, allowUserTab: opts.allowUserTab }); if (opts.json) show(r); else printTab(r); return; }
-        case 'activate': { const r = await call('activate', { tabId: Number(pos[0] || tabParam), allowUserTab: opts.allowUserTab }); if (opts.json) show(r); else { console.log('已激活:'); printTab(r); } return; }
+        case 'activate': { const r = await call('activate', { tabId: normTabId(pos[0] || tabParam), allowUserTab: opts.allowUserTab }); if (opts.json) show(r); else { console.log('已激活:'); printTab(r); } return; }
         case 'close': {
-            const r = await call('close', { tabId: Number(pos[0] || tabParam), allowUserTab: opts.allowUserTab });
+            const r = await call('close', { tabId: normTabId(pos[0] || tabParam), allowUserTab: opts.allowUserTab });
             if (opts.json) show(r); else console.log('已关闭 [' + r.closed + '] ' + (r.title || r.url));
             return;
         }
@@ -313,7 +342,7 @@ async function main() {
         case 'watch': {
             const evs = opts.events ? opts.events.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : ['tab', 'page'];
             const ms = opts.timeout === undefined ? 30000 : opts.timeout;
-            const tabs = opts.tab ? String(opts.tab).split(',').map(function (s) { return Number(s.trim()); }).filter(function (n) { return !isNaN(n); }) : undefined;
+            const tabs = opts.tab ? String(opts.tab).split(',').map(function (s) { return normTabId(s); }).filter(function (n) { return n !== undefined && !(typeof n === 'number' && isNaN(n)); }) : undefined;
             await watchEvents(evs, ms, tabs);
             return;
         }
@@ -341,14 +370,14 @@ async function main() {
         }
         case 'claim': {
             if (!pos[0]) throw new Error('用法: claim <tabId> [--timeout ms]');
-            const r = await call('lease_claim', { tabId: Number(pos[0]), ttl: opts.timeout || 60000 });
+            const r = await call('lease_claim', { tabId: normTabId(pos[0]), ttl: opts.timeout || 60000 });
             if (opts.json) { show(r); return; }
             console.log('Agent "' + r.agent + '" 已租用标签 [' + r.tabId + '] ' + (r.title || '') + '，有效期 ' + Math.round(r.ttl / 1000) + ' 秒');
             return;
         }
         case 'release': {
             if (!pos[0]) throw new Error('用法: release <tabId>');
-            const r = await call('lease_release', { tabId: Number(pos[0]) });
+            const r = await call('lease_release', { tabId: normTabId(pos[0]) });
             if (opts.json) show(r); else console.log('已释放标签 [' + r.tabId + '] 的租约');
             return;
         }
@@ -367,7 +396,12 @@ async function main() {
             return;
         }
         case 'userscripts': {
-            const r = await call('userscript_status', {});
+            const h = await health();
+            if (!(h && h.ext)) {
+                console.log('扩展通道离线（' + (h && h.us > 0 ? '油猴桥在线：' + h.us + ' 个标签' : '油猴桥也未连接') + '）；内置 Userscript 运行时由扩展提供，油猴桥本身由 Tampermonkey 运行 userscript/bridge.user.js。');
+                return;
+            }
+            const r = await call('userscript_status', {}, undefined, 'ext');
             if (opts.json) { show(r); return; }
             console.log('userScripts API: ' + (r.apiAvailable ? '可用' : '不可用'));
             console.log('注入模式: ' + (r.mode === 'userScripts-api' ? '原生 userScripts API' : 'debugger 回退注入（页面加载完成时自动执行）'));
@@ -378,6 +412,22 @@ async function main() {
                 console.log('  [' + s.id + '] ' + s.name + (s.version ? ' v' + s.version : '') + '  ' + (s.enabled ? '已启用' : '已禁用') + ' / ' + reg);
                 console.log('      匹配: ' + (s.matches.concat(s.includes || [])).join(', ') + (s.runAt ? '  run-at: ' + s.runAt : ''));
             }
+            return;
+        }
+        case 'us-bridge': {
+            // 生成带本机令牌的 Tampermonkey 桥脚本到 .runtime/userscript/bridge.user.js
+            const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+            const tplPath = path.join(root, 'userscript', 'bridge.user.js');
+            const token = readToken();
+            let tpl = fs.readFileSync(tplPath, 'utf8');
+            tpl = tpl.replace("'__RELAY_TOKEN__'", "'" + token + "'").replace("'__VERSION__'", "'1.4.0'");
+            const outDir = path.join(root, '.runtime', 'userscript');
+            fs.mkdirSync(outDir, { recursive: true });
+            const outFile = path.join(outDir, 'bridge.user.js');
+            fs.writeFileSync(outFile, tpl, 'utf8');
+            if (opts.json) { show({ path: outFile, template: tplPath }); return; }
+            console.log('已生成带本机令牌的油猴桥脚本：' + outFile);
+            console.log('安装到 Tampermonkey：在浏览器地址栏打开 file:///' + outFile.replace(/\\/g, '/') + ' ，或把该文件拖进 Edge 窗口，然后点「安装」。');
             return;
         }
         case 'us-install': {
