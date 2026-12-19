@@ -1,5 +1,5 @@
 ---
-name: edge-control
+name: browser-agent-control
 description: Chrome/Edge（Chromium 内核）浏览器通用的 Agent 操控插件：双通道——MV3 扩展常驻后台，或 Tampermonkey 油猴桥脚本（userscript/bridge.user.js，v1.4.1）——都连本机 relay，Agent 用命令行直接操作现有标签页（读文本/DOM、点击、填写、按键、执行 JS、导航、多标签、事件推送、多 Agent 租约与协作让行；扩展通道另有截图、跨域 iframe、原始 CDP）。当用户说「控制我的浏览器」「操控 Chrome/Edge」「打开网页/点一下/填表/截图/读取页面」时使用。
 metadata:
   version: "1.4.1"
